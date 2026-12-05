@@ -24,7 +24,7 @@
   ajouter('link', {rel: 'apple-touch-icon', href: 'icons/apple-touch-icon.png'});
   ajouter('meta', {name: 'mobile-web-app-capable', content: 'yes'});
   ajouter('meta', {name: 'apple-mobile-web-app-capable', content: 'yes'});
-  ajouter('meta', {name: 'apple-mobile-web-app-title', content: 'VASLweb 1.15'});
+  ajouter('meta', {name: 'apple-mobile-web-app-title', content: 'VASLweb 1.16'});
 
   if('serviceWorker' in navigator){
     navigator.serviceWorker.register('sw.js').catch(err => console.warn('Service worker :', err));
