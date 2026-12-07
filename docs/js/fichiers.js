@@ -340,7 +340,7 @@ async function chargerPartie(texte, label, annexes){
   const boards = _parseBoardSegment(texte);
   if(!boards.length){ chatLog(`⚠️ Aucun board dans ${label}`); return false; }
   fermerLog();
-  document.title = 'VASLweb 1.17 — ' + label;
+  document.title = 'VASLweb 1.18 — ' + label;
   chatLog(`🗺️ ${label} — boards : `
     + boards.map(b => b.name + (b.reversed ? ' (retourné)' : '')).join(', '));
   // PersistElevation sert à composer les boards : lu ici, avant
@@ -402,11 +402,16 @@ async function nouvellePartie(){
 }
 
 const EXT_ACCEPTEES = ['.vsav', '.vlog'];
+// Type à donner aux champs fichier sur Android (null ailleurs) : voir doOpen.
+const ACCEPT_ANDROID = /Android/i.test(navigator.userAgent || '') ? 'application/*' : null;
 function doOpen(){
   const el = document.getElementById('fileImport');
   el.value = '';
-  // Sur Android, « accept » grise les .vsav : on s'en abstient.
-  if(!/Android/i.test(navigator.userAgent || '')) el.setAttribute('accept', EXT_ACCEPTEES.join(','));
+  // Sur Android, « .vsav » grise les .vsav (extension inconnue du système)
+  // et un champ sans type fait passer par le menu Appareil photo / Caméra /
+  // Enregistreur / Fichiers : un seul type, non média, ouvre directement
+  // le sélecteur de fichiers.
+  el.setAttribute('accept', ACCEPT_ANDROID || EXT_ACCEPTEES.join(','));
   el.click();
 }
 function handleFileImport(input){

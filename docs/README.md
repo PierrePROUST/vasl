@@ -24,13 +24,78 @@ camp, chaque pion reconnu et sa quantité, à glisser sur la carte comme depuis
 la palette. Rien n'est posé tout seul ; un pion douteux n'est jamais nommé :
 il garde ses candidats, ou reste illisible avec sa découpe.
 
+Avant toute lecture, la fiche est mise à l'endroit : l'image du scan est
+d'abord tournée comme la page du PDF l'affiche (`/Rotate` et matrice de la
+page), puis l'OCR vérifie que le code du scénario (ASL 163, J36, A12, AP5…)
+est en haut ; sinon la fiche est tournée d'un quart ou d'un demi-tour
+jusqu'à l'y trouver (« API » se lit AP1 ; un code d'une seule lettre, qui
+naît aussi d'un texte à l'envers mal lu, ne l'emporte pas sur un sens où les
+mots se lisent). Le message sous la vignette dit ce qui a été fait.
+
+**Étape 1 : orientation.** Avant toute lecture, la fiche est montrée en grand
+dans ce sens : le joueur la tourne d'un quart ou d'un demi-tour si besoin,
+puis « À l'endroit : continuer » ; schéma, date, SSR et OB se lisent ensuite
+dans ce sens. « Arrêter la lecture » laisse la grille à remplir à la main.
+L'étape 2 est la fenêtre « Carte de la fiche à valider » ci-dessous.
+
+Les hexrangées en jeu viennent du schéma et de sa légende (« Only hexrows
+A-P on board 8… », ou « Only hexrows A-P are playable » pour tous les
+boards) : la légende fixe le sens des boards et leur recadrage, en
+hexrangées entières. Les aplats rouges marquent d'ordinaire la partie hors
+jeu ; quand le sens des numéros ne s'accorde avec la légende que si le
+rouge est la partie jouable (ASL 137), ils sont lus ainsi.
+
+La date et les SSR de la fiche règlent ensuite le terrain, comme le ferait
+le joueur dans « Terrain SSR » puis « Add overlays » (le texte vient de la
+couche texte du PDF, sinon d'un OCR de toute la page, lu pendant le
+schéma) :
+
+- **la date** (« NEAR ORSHA, RUSSIA, 12 July 1944 », « Late Spring 1945 »)
+  pose le mois, qui règle seul, comme dans VASL, les vergers (hors saison
+  de novembre à mars) et les céréales (en saison de juin à septembre,
+  champs labourés en avril-mai, absentes d'octobre à mars) ;
+- **les SSR**, règle par règle : neige au sol ou profonde, boue,
+  bâtiments en bois ou en pierre, escaliers, rowhouses, routes (pavées,
+  en terre, absentes, woods-roads, brush-roads), ponts (absents, gués),
+  routes encaissées, ruisseaux et rivières (à sec, en crue, fordables),
+  mares, rizières, murs et haies (haies, murs, bocage, cactus, terrain
+  nu), collines (niveau maximum, absentes), falaises, vallées, PTO
+  (jungle claire ou dense), DTO, OSC (vergers / shellholes / crags /
+  oliviers / palmiers), transformations « All woods are brush », et
+  vergers ou céréales nommés par une SSR — elle prime sur la date ;
+- **les overlays** que placent les SSR (« Place overlays as follows: X6 on
+  3Y6; OG2 on 22B2-B1 ») sont posés sur leur board ; un overlay mal lu ou
+  à cheval sur deux boards est signalé, à poser avec Add overlays.
+
+Rien de cela n'est appliqué d'office : la fenêtre **« Carte de la fiche : à
+valider »** s'ouvre (et se rouvre par le bouton sous la vignette). Sa
+première étape est une **miniature de la carte** : les boards de la grille à
+leur place, image entière, retournés s'ils le sont, la partie hors jeu d'un
+board recadré (Crop boards) voilée de rouge à 30 %, à comparer au schéma de
+la fiche ; « Actualiser » la redessine après une correction de la grille, et
+elle se redessine après « Appliquer » (SSR et overlays compris). Le mois
+lu s'y corrige, chaque modification de terrain se décoche (la SSR d'où elle
+vient s'affiche au survol), les overlays du scénario et ceux des SSR aussi ;
+le nom, le board et les hexagones d'un overlay se corrigent, « + Overlay »
+en ajoute un que la lecture a manqué. Les SSR « à vérifier à la main »
+(pions Rubble, Blaze…) et le texte lu des SSR y sont rappelés. « Appliquer
+à la carte » pose le tout, « Ne rien appliquer » l'écarte ; Ok demande
+confirmation si la carte attend encore. Ensuite, tout se corrige dans
+Terrain SSR et Add overlays.
+
+Dans le panneau « OB du scénario », chaque ligne a son bouton : « Changer… »
+pour un pion reconnu, « Autre… » pour un pion ambigu, « Palette… » pour un
+pion illisible. La palette s'ouvre en mode choix et le pion cliqué remplace
+celui lu, le compteur restant le même.
+
 | Fichier | Rôle |
 |---|---|
 | `js/ob-image.js` | Traitements d'image du prototype Python (OpenCV), sans dépendance, au pixel près |
-| `js/ob-pdf.js` | Image de la fiche (JPEG pris tel quel dans le PDF, sinon rendu pdf.js) ; bibliothèques chargées à la demande |
+| `js/ob-pdf.js` | Image de la fiche (JPEG du PDF remis dans le sens de la page, sinon rendu pdf.js), mise à l'endroit (code du scénario en haut) ; bibliothèques chargées à la demande |
 | `js/ob-ocr.js` | Pool de workers tesseract.js (données eng tessdata_fast 4.1.0, comme le prototype) |
 | `js/ob-lecture.js` | Lecture de l'OB : cases, cadres, nations, squads, leaders, SW, canons, véhicules, quantités |
 | `js/ob-carte.js` | Schéma des boards : cases, numéros, sens, grille |
+| `js/ob-ssr.js` | Date et SSR de la fiche : texte lu, règles de terrain et overlays reconnus |
 | `js/ob-panneau.js` | Le bouton du dialogue des boards et le panneau « OB du scénario » |
 | `js/donnees/ob-reference.js` | Données de référence (produites par `outils/ob-donnees.py`) |
 | `outils/ob-donnees.py`, `outils/ob/` | Générateur des données (scripts du prototype, National Capabilities Chart) |
