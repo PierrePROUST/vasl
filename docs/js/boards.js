@@ -99,7 +99,7 @@ function nomDuLibelle(lib){
 //   x \t y \t [r]NOM \t [cropX \t cropY \t cropW \t cropH \t] VER \t v \t … [\t FH \t true]
 function _champsCrop(b){
   const c = b.crop;
-  return c && (c.w > 0 || c.h > 0) ? `${c.x}\t${c.y}\t${c.w}\t${c.h}\t` : '';
+  return c && (c.x || c.y || c.w > 0 || c.h > 0) ? `${c.x}\t${c.y}\t${c.w}\t${c.h}\t` : '';
 }
 const _champFH = b => b.fh ? '\tFH\ttrue' : '';
 function etatBoard(b){
@@ -245,7 +245,10 @@ function ouvrirChoixBoards({nouvelle = false} = {}){
   // chargés à la demande) vient ensuite.
   q('pdf').onclick = () => {
     const i = document.createElement('input');
-    i.type = 'file'; i.accept = 'application/pdf,.pdf';
+    i.type = 'file';
+    // Un seul type sur Android : le sélecteur de fichiers s'ouvre sans passer
+    // par le menu Appareil photo / Fichiers (voir doOpen, js/fichiers.js).
+    i.accept = typeof ACCEPT_ANDROID === 'string' ? 'application/pdf' : 'application/pdf,.pdf';
     i.onchange = () => {
       const f = i.files && i.files[0];
       if(!f) return;
@@ -470,7 +473,7 @@ async function _bpApercu(c){
   try {
     const g = await chargerGeoBoard(nom);
     let src = null, sx = 0, sy = 0;
-    const sw = (b.crop && b.crop.w > 0) ? b.crop.w : g.w, sh = (b.crop && b.crop.h > 0) ? b.crop.h : g.h;
+    const cb = cadreBoard(b, g), sw = cb.w, sh = cb.h;
     // L'image composée de la carte vaut tant que le recadrage n'a pas
     // changé ; sinon, l'image entière, découpée ici : composée elle aussi
     // (une fois) si le board a des SSR ou des overlays.
@@ -485,7 +488,7 @@ async function _bpApercu(c){
           src = b._compPlein = await composerBoard(Object.assign({}, b, {crop: null, _comp: null, _compPlein: null}), im);
         }
       }
-      if(b.crop){ sx = b.crop.x || 0; sy = b.crop.y || 0; }
+      sx = cb.x; sy = cb.y;
     }
     if(gen !== c.gen) return;
     const z = b.zoom || 1;
@@ -518,6 +521,9 @@ async function validerChoixBoards(){
     if(c && c.board) boards.push(Object.assign(_copieBoard(c.board), {col: i, row: j}));
   }
   if(!boards.length){ _bpEtat('No boards selected'); return; }
+  // Carte lue sur la fiche d'un scénario, pas encore validée (js/ob-panneau.js).
+  if(typeof obCarteEnAttente === 'function' && obCarteEnAttente()
+     && !confirm('Les modifications de la carte lues sur la fiche (date, SSR, overlays) n’ont pas été appliquées. Continuer sans elles ?')) return;
   const manque = _bp.nx * _bp.ny !== boards.length, releve = _bp.releve, nouvelle = _bp.nouvelle;
   _bp.valide = true;
   fermerChoixBoards();
@@ -701,7 +707,8 @@ function cropBoard(b, row1, row2, coord1, coord2, nearestFullRow){
     if(r.w > 0 && Math.abs(r.x + r.w - g.w) > dx / 4) r.w += Math.trunc(dx / 2);
     if(r.x !== 0){
       r.x -= Math.trunc(dx / 2);
-      r.w += Math.trunc(dx / 2);
+      // Sans borne de fin (-1 : jusqu'au bord), la largeur reste -1.
+      if(r.w > 0) r.w += Math.trunc(dx / 2);
     }
   }
   b.crop = r.x === 0 && r.y === 0 && r.w <= 0 && r.h <= 0 ? null : r;
@@ -877,9 +884,9 @@ function nomHexLocal(g, p){
 
 // Taille affichée d'un board de la grille (bounds()).
 function _dimsBoard(b){
-  const g = geoBoard(b), z = b.zoom || 1;
-  b.dispW = Math.round(((b.crop && b.crop.w > 0) ? b.crop.w : g.w) * z);
-  b.dispH = Math.round(((b.crop && b.crop.h > 0) ? b.crop.h : g.h) * z);
+  const cb = cadreBoard(b), z = b.zoom || 1;
+  b.dispW = Math.round(cb.w * z);
+  b.dispH = Math.round(cb.h * z);
 }
 
 // ASLBoardSlot.checkOverlap : un overlay qui dépasse de son board est
@@ -1226,7 +1233,7 @@ function _teAppliquerAuBoard(ed, rang){
 // ── Lecture du PDF d'un scénario (js/ob-*.js) : chargée à la demande, au
 // premier clic sur « Depuis un PDF… », avec la version de l'application.
 const OB_MODULES = ['js/ob-image.js', 'js/ob-pdf.js', 'js/ob-ocr.js', 'js/donnees/ob-reference.js',
-  'js/ob-lecture.js', 'js/ob-carte.js', 'js/ob-panneau.js'];
+  'js/ob-lecture.js', 'js/ob-carte.js', 'js/ob-ssr.js', 'js/ob-panneau.js'];
 let _obModules = null;
 function chargerModulesOb(){
   if(!_obModules){
