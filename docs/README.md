@@ -32,9 +32,28 @@ jusqu'à l'y trouver (« API » se lit AP1 ; un code d'une seule lettre, qui
 naît aussi d'un texte à l'envers mal lu, ne l'emporte pas sur un sens où les
 mots se lisent). Le message sous la vignette dit ce qui a été fait.
 
-**Étape 1 : orientation.** Avant toute lecture, la fiche est montrée en grand
-dans ce sens : le joueur la tourne d'un quart ou d'un demi-tour si besoin,
-puis « Valider » ; schéma, date, SSR et OB se lisent ensuite
+**Toutes les pages du PDF** sont lues (40 au plus) : chacune est extraite
+par l'arbre des pages du PDF (son propre JPEG, sa rotation), sinon rendue
+par pdf.js. Chaque page est mise à l'endroit et son texte est lu ; elle
+reçoit ensuite un ou plusieurs rôles (`js/ob-pages.js`) :
+
+- **schéma des boards** : la page qui porte « BOARD CONFIGURATION » ;
+- **texte** (date, SSR, entrées) : toutes les pages du scénario retenu ;
+- **OB** : les pages qui portent au moins 3 cases de pions (l'OB d'une page
+  de suite commence juste sous son titre).
+
+Une page sans code de scénario lisible en haut suit le scénario de la page
+précédente. Si le PDF est **ambigu** (plusieurs scénarios, schéma ou section
+« SPECIAL RULES » sur plusieurs pages), la fenêtre **« Pages du PDF à
+retenir »** montre chaque page, avec ce qui y a été reconnu. Le joueur
+choisit alors la page du schéma, les pages du texte et celles de l'OB.
+Le choix proposé est prérempli : le premier scénario, le premier schéma.
+Pour ASL 300 (deux pages), la page 1 donne le schéma et l'OB allemand, la
+page 2 les SSR et l'OB russe et bulgare, sans question au joueur.
+
+**Étape 1 : orientation.** Avant toute lecture, les pages sont montrées en
+grand dans ce sens : le joueur tourne chacune d'un quart ou d'un demi-tour si
+besoin, puis « Valider » ; schéma, date, SSR et OB se lisent ensuite
 dans ce sens. « Arrêter la lecture » laisse la grille à remplir à la main.
 L'étape 2 est la fenêtre « Carte de la fiche à valider » ci-dessous.
 
@@ -44,6 +63,17 @@ boards) : la légende fixe le sens des boards et leur recadrage, en
 hexrangées entières. Les aplats rouges marquent d'ordinaire la partie hors
 jeu ; quand le sens des numéros ne s'accorde avec la légende que si le
 rouge est la partie jouable (ASL 137), ils sont lus ainsi.
+
+**Numéro de board illisible ou mal lu.** Un numéro posé dans l'aplat rouge
+(ASL 238 : petit « 3 » couché) est relu sur une image où l'aplat devient
+blanc. S'il reste illisible, ou si le board lu manque à la liste VASL, la
+case reste vide dans la grille ; la section 1 de la fenêtre « Carte de la
+fiche » montre alors, case par case, la découpe du schéma, ce qui a été lu
+et le board de la grille, avec les numéros proposés par l'OCR (même peu
+sûrs), un champ (liste VASL) et « retourné » (pré-coché d'après la légende
+« Only hexrows A-P are playable »). « Poser » / « Corriger » met le board
+dans la grille, recadré d'après la fiche ; les bouts de carte hors carte,
+les overlays du scénario et la miniature suivent.
 
 **Bouts de carte hors carte.** Quand la fiche fait entrer des unités par un
 bord de la carte, la grille reçoit de quoi les poser en attendant leur tour
@@ -108,6 +138,30 @@ pose le tout sur la carte, « Ne rien appliquer » l'écarte ; Ok demande
 confirmation si la carte attend encore. Ensuite, tout se corrige dans
 Terrain SSR et Add overlays.
 
+**Rubble Generation Check (SSR TotR4.3).** Une fiche qui renvoie aux SSR
+de Twilight of the Reich (« See TotR SSR », ASL 300 : « Prior to setup,
+make a Rubble Generation Check (SSR TotR4.3) for all multi-hex buildings
+on board 71 ») le dit dans la carte de la fiche (section « SSR de
+module »). Après Ok, avant la mise en place, la fenêtre **« Rubble
+Generation Check »** s'ouvre (et se rouvre par « Décombres… » dans le
+panneau de l'OB) :
+
+- les bâtiments visés viennent de la carte LOS : hexagones de bâtiment
+  reliés par le dessin du bâtiment sur leur côté commun, bois ou pierre,
+  nombre de niveaux au-dessus du sol (toit exclu). Ceux d'un seul
+  hexagone sont proposés décochés quand la fiche ne vise que les
+  « multi-hex buildings » ; tout se coche ou se décoche ;
+- « Lancer les DR » : un DR par hexagone (+1 bois ; ≥ 9 décombres) avec
+  les dés de l'application, au chat et au log (en réseau, l'adversaire
+  voit les mêmes jets) ; un hexagone à étages enchaîne le DR de chute
+  (dé coloré +1 par niveau : 5-6 Debris dans les routes et vergers
+  adjacents, ≥ 7 décombres du côté du dé blanc, 1 = nord puis sens
+  horaire), en chaîne quand ils tombent dans un autre bâtiment ; le récit
+  s'affiche et va au chat ;
+- « Poser les pions » : **Stone Rubble** (gpid 4134), **Wood Rubble**
+  (4133) ou **Debris** (15594), au fond de leur hexagone ; des décombres
+  remplacent un Debris.
+
 **Étape 3 : OB du scénario.** Une fois l'OB lu, « Valider » termine : le
 panneau se ferme, les pions posés restent sur la carte (confirmation s'il
 en reste à poser).
@@ -130,15 +184,19 @@ celui lu, le compteur restant le même.
 | Fichier | Rôle |
 |---|---|
 | `js/ob-image.js` | Traitements d'image du prototype Python (OpenCV), sans dépendance, au pixel près |
-| `js/ob-pdf.js` | Image de la fiche (JPEG du PDF remis dans le sens de la page, sinon rendu pdf.js), mise à l'endroit (code du scénario en haut) ; bibliothèques chargées à la demande |
+| `js/ob-pdf.js` | Pages du PDF (arbre des pages, flux d'objets ; JPEG de chaque page remis dans son sens, sinon rendu pdf.js), mise à l'endroit (code du scénario en haut) ; bibliothèques chargées à la demande |
+| `js/ob-pages.js` | Rôle de chaque page (schéma, texte, OB), scénarios du PDF et ambiguïtés à soumettre au joueur |
 | `js/ob-ocr.js` | Pool de workers tesseract.js (données eng tessdata_fast 4.1.0, comme le prototype) |
 | `js/ob-lecture.js` | Lecture de l'OB : cases, cadres, nations, squads, leaders, SW, canons, véhicules, quantités |
 | `js/ob-carte.js` | Schéma des boards : cases, numéros, sens, grille |
-| `js/ob-ssr.js` | Date et SSR de la fiche : texte lu, règles de terrain et overlays reconnus |
+| `js/ob-ssr.js` | Date et SSR de la fiche : texte lu, règles de terrain et overlays reconnus, renvois aux SSR de module, portée du Rubble Generation Check |
+| `js/ob-decombres.js` | Rubble Generation Check (SSR TotR4.3) : bâtiments visés sur la carte LOS, DR, chutes de décombres, pions à poser |
 | `js/ob-panneau.js` | Le bouton du dialogue des boards et le panneau « OB du scénario » |
 | `js/donnees/ob-reference.js` | Données de référence (produites par `outils/ob-donnees.py`) |
 | `outils/ob-donnees.py`, `outils/ob/` | Générateur des données (scripts du prototype, National Capabilities Chart) |
 | `outils/test-ob.html` | Page d'essai locale : ouvre des PDF, montre carte et verdicts, exporte en JSON |
+| `outils/test-decombres.js` | Essais sous Node du Rubble Generation Check (ASL 300, exemple de la feuille TotR) |
+| `outils/test-pages.js` | Essais sous Node des rôles des pages (ASL 300 sur deux pages, PDF à plusieurs scénarios, ambiguïtés) |
 
 Ces fichiers ne sont chargés qu'au premier clic sur « Depuis un PDF… ».
 Les PDF de scénario et les images de fiches sont sous droits (MMP) :

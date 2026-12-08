@@ -25,6 +25,7 @@ function obAbandonner(){
   obOcr.arreter();
   _obFinChoix();
   obFermerCarteFiche();
+  _obFermerDecombres();
   if(_ob.finSens) _ob.finSens(null);
   if(_ob.fen) _ob.fen.remove();
   if(_ob.rappel) _ob.rappel.remove();
@@ -47,13 +48,14 @@ async function obDepuisPdf(fichier){
   const ligne = bp.w.querySelector('.bpEtat');
   if(ligne) ligne.classList.add('long');
   etat('Lecture du PDF…');
-  let fiche;
-  try { fiche = await obImageDuPdf(fichier); }
+  let pages;
+  try { pages = await obPagesDuPdf(fichier, {surPage: (k, n) => { if(n > 1) etat(`Lecture du PDF : page ${k} sur ${n}…`); }}); }
   catch(e){ etat('⚠️ ' + e.message + ' — la grille se remplit à la main.'); return; }
   if(_bp !== bp) return;
+  let fiche = pages[0];
   _obVignettePdf(bp, fiche);
-  etat('Fiche lue : ' + fichier.name);
-  const ob = _ob = {nom: fichier.name, fiche, num: obCarte.numeroScenario(fichier.name, fiche.texte),
+  etat('Fiche lue : ' + fichier.name + (pages.length > 1 ? ` (${pages.length} pages)` : ''));
+  const ob = _ob = {nom: fichier.name, fiche, pages, num: obCarte.numeroScenario(fichier.name, pages.map(p => p.texte).join('\n')),
                     sep: null, cases: null, arret: false, fen: null, lecture: null, valide: false};
   etat('Chargement du moteur d’OCR… (la première fois, quelques Mo à télécharger)');
   try { await obOcr.demarrer({surProgression: _obProgression}); }
@@ -67,17 +69,38 @@ async function obDepuisPdf(fichier){
   etat(sensMsgs.concat('orientation de la fiche à valider…').join(' · '));
   const sensJoueur = await _obValiderOrientation(ob);
   if(_bp !== bp || _ob !== ob || sensJoueur === null) return;
-  if(sensJoueur) sensMsgs.push(`fiche tournée à la main (${sensJoueur})`);
+  if(sensJoueur) sensMsgs.push(`${pages.length > 1 ? 'pages' : 'fiche'} tournée${pages.length > 1 ? 's' : ''} à la main (${sensJoueur})`);
   sensMsgs.push('orientation validée');
+  // Texte de chaque page (couche texte du PDF, sinon OCR de la page),
+  // puis le rôle de chaque page : schéma, texte (date, SSR), OB.
+  etat(sensMsgs.concat(pages.length > 1 ? `lecture du texte des ${pages.length} pages…` : 'lecture du texte de la fiche…').join(' · '));
+  await Promise.all(pages.map(async p => { p.texteLu = await obSsr.lireTexte(p).catch(() => ''); }));
+  if(_bp !== bp || _ob !== ob) return;
+  const ds = pages.map(p => obPages.decrire({page: p.page, texte: p.texteLu, cases: obLecture.casesPions(p.gris).length,
+    code: p.code || obCodeScenario(String(p.texteLu || '').slice(0, 300))}));
+  let roles = obPages.roles(ds);
+  if(roles.ambiguites.length){
+    etat(sensMsgs.concat('pages du PDF à choisir…').join(' · '));
+    roles = await _obChoisirPages(ob, ds, roles);
+    if(_bp !== bp || _ob !== ob || !roles) return;
+  }
+  const pageDe = n => pages.find(p => p.page === n) || pages[0];
+  ob.roles = roles;
+  fiche = ob.fiche = pageDe(roles.schema);
+  ob.pagesOb = roles.ob.map(pageDe);
+  if(pages.length > 1){
+    const pl = l => l.length ? 'p. ' + l.join(', ') : 'aucune';
+    sensMsgs.push(`pages : schéma p. ${roles.schema}, texte ${pl(roles.texte)}, OB ${pl(roles.ob)}`);
+  }
   _obVignettePdf(bp, fiche);
-  // Texte de toute la fiche (date, SSR), lu pendant le schéma.
-  const texteFiche = obSsr.lireTexte(fiche).catch(() => '');
+  const texteFiche = Promise.resolve(roles.texte.map(n => pageDe(n).texteLu || '').join('\n\n'));
   etat('Lecture du schéma des boards…');
   const g = fiche.gris, cad = obLecture.cadresOb(g, obLecture.casesPions(g));
   let carte = null;
   try { carte = await obCarte.lireSchema(fiche, {limiteY: cad.cadres.length ? cad.cadres[0][1] : null}); }
   catch(e){ if(e && e.message === OB_ARRET) return; }
   if(_bp !== bp || _ob !== ob) return;
+  ob.carte = carte;
   const msgs = sensMsgs.concat(await _obPoserCarte(carte));
   if(_bp !== bp || _ob !== ob) return;
   etat(msgs.concat('date et SSR du scénario…').join(' · '));
@@ -106,84 +129,168 @@ async function obDepuisPdf(fichier){
 // en haut (obOrienterFiche) ; le JPEG du PDF a déjà été remis dans le
 // sens de la page (fiche.tourne). Le code lu donne le n° du scénario
 // quand le nom du fichier ne le donne pas. → messages
+// Chaque page du PDF l'est à son tour ; p.code garde le code lu en haut.
 async function _obOrienter(ob){
-  const fiche = ob.fiche, msgs = [];
-  if(fiche.tourne) msgs.push(`fiche redressée comme la page du PDF (${fiche.tourne})`);
-  let o = null;
-  try { o = await obOrienterFiche(fiche, {arret: () => _ob !== ob}); }
-  catch(e){ if(e && e.message === OB_ARRET) return msgs; }
+  const msgs = [], plusieurs = ob.pages.length > 1;
   const NOMS = {'180': 'demi-tour', horaire: 'quart de tour horaire', antihoraire: 'quart de tour antihoraire'};
-  if(!o || !o.sens) msgs.push('⚠️ orientation non vérifiée : code du scénario non lu en haut de la fiche');
-  else {
-    if(o.sens !== '0') msgs.push(`fiche tournée (${NOMS[o.sens]}) pour la lire à l’endroit`);
-    if(o.code) msgs.push(`scénario ${o.code.code} en haut de la fiche`);
-    else msgs.push('⚠️ code du scénario non lu en haut de la fiche : orientation d’après le texte, à vérifier');
+  for(const fiche of ob.pages){
+    const qui = plusieurs ? `page ${fiche.page} : ` : '';
+    if(fiche.tourne) msgs.push(`${qui}${plusieurs ? 'redressée' : 'fiche redressée'} comme la page du PDF (${fiche.tourne})`);
+    let o = null;
+    try { o = await obOrienterFiche(fiche, {arret: () => _ob !== ob}); }
+    catch(e){ if(e && e.message === OB_ARRET) return msgs; }
+    if(_ob !== ob) return msgs;
+    fiche.code = o && o.code || null;
+    if(!o || !o.sens) msgs.push(`⚠️ ${qui}orientation non vérifiée : code du scénario non lu en haut de la ${plusieurs ? 'page' : 'fiche'}`);
+    else {
+      if(o.sens !== '0') msgs.push(`${qui}${plusieurs ? 'tournée' : 'fiche tournée'} (${NOMS[o.sens]}) pour la lire à l’endroit`);
+      if(o.code) msgs.push(`${qui}scénario ${o.code.code} en haut de la ${plusieurs ? 'page' : 'fiche'}`);
+      else msgs.push(`⚠️ ${qui}code du scénario non lu en haut : orientation d’après le texte, à vérifier`);
+    }
+    if(o && o.code && !ob.num) ob.num = o.code.prefixe === 'ASL' ? o.code.numero : o.code.prefixe + o.code.numero;
   }
-  if(o && o.code && !ob.num) ob.num = o.code.prefixe === 'ASL' ? o.code.numero : o.code.prefixe + o.code.numero;
   return msgs;
 }
 
 // ── Étape 1 : orientation de la fiche ──────────────────────────
-// La fiche, telle que la lecture l'a mise, montrée en grand : le joueur la
-// tourne d'un quart ou d'un demi-tour si elle n'est pas à l'endroit (titre
-// et code du scénario en haut), puis valide. Tout le reste (schéma, date,
-// SSR, OB) se lit ensuite dans ce sens. → Promise : libellé de la rotation
-// faite à la main ('' : aucune), null si la lecture est abandonnée.
+// Les pages du PDF, telles que la lecture les a mises, montrées en grand :
+// le joueur tourne d'un quart ou d'un demi-tour celle qui n'est pas à
+// l'endroit (titre et code du scénario en haut), puis valide. Tout le
+// reste (pages retenues, schéma, date, SSR, OB) se lit ensuite dans ce
+// sens. → Promise : libellé des rotations faites à la main ('' : aucune),
+// null si la lecture est abandonnée.
 const OB_NOMS_TOURS = ['', 'quart de tour horaire', 'demi-tour', 'quart de tour antihoraire'];
 function _obValiderOrientation(ob){
   return new Promise(fin => {
-    const fiche = ob.fiche;
-    let tours = 0;                           // quarts de tour horaires
+    const pages = ob.pages, plusieurs = pages.length > 1;
+    const tours = new Map(pages.map(p => [p, 0]));       // quarts de tour horaires
     const voile = document.createElement('div');
     voile.className = 'voile voileRognage';
     const w = document.createElement('div');
-    w.className = 'fenetre fenRognage fenObSens';
+    w.className = 'fenetre fenRognage fenObSens' + (plusieurs ? ' osPlusieurs' : '');
     w.setAttribute('role', 'dialog');
     w.setAttribute('aria-modal', 'true');
     w.setAttribute('aria-label', 'Orientation de la fiche');
-    w.innerHTML = `<div class="ft">Étape 1 : orientation de la fiche</div><div class="fc">
-        <p class="fnote">La fiche doit se lire à l’endroit : titre et code du scénario en haut. Sinon, la tourner, puis valider.</p>
-        <div class="osImage"></div>
-        <div class="osTours">
-          <button type="button" data-os="anti" title="Tourner d’un quart de tour vers la gauche">↺ ¼ tour</button>
-          <button type="button" data-os="demi" title="Tourner d’un demi-tour">⟲ ½ tour</button>
-          <button type="button" data-os="hor" title="Tourner d’un quart de tour vers la droite">↻ ¼ tour</button>
-        </div>
-        <div class="fb"><button type="button" class="prim" data-os="ok" title="La fiche est à l’endroit : passer à l’étape 2">Valider</button><button type="button" data-os="annuler">Arrêter la lecture</button></div>
+    w.innerHTML = `<div class="ft">Étape 1 : orientation ${plusieurs ? `des ${pages.length} pages` : 'de la fiche'}</div><div class="fc">
+        <p class="fnote">${plusieurs ? 'Chaque page doit se lire à l’endroit : titre et code du scénario en haut. Sinon, la tourner, puis valider. Les pages à retenir sont proposées ensuite.'
+          : 'La fiche doit se lire à l’endroit : titre et code du scénario en haut. Sinon, la tourner, puis valider.'}</p>
+        <div class="osPages"></div>
+        <div class="fb"><button type="button" class="prim" data-os="ok" title="Les pages sont à l’endroit : passer à la suite">Valider</button><button type="button" data-os="annuler">Arrêter la lecture</button></div>
       </div>`;
     document.body.append(voile, w);
     const q = x => w.querySelector(`[data-os="${x}"]`);
+    const libelle = () => pages.filter(p => tours.get(p)).map(p => (plusieurs ? `page ${p.page} : ` : '') + OB_NOMS_TOURS[tours.get(p)]).join(', ');
     const fermer = r => { w.remove(); voile.remove(); ob.finSens = null; fin(r); };
     ob.finSens = r => { w.remove(); voile.remove(); ob.finSens = null; fin(r); };
     w.addEventListener('keydown', e => { e.stopPropagation(); if(e.key === 'Escape'){ e.preventDefault(); fermer(null); obAbandonner(); } });
     w.addEventListener('pointerdown', e => e.stopPropagation());
     voile.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); });
     _deplacableParTitre(w);
-    const dessiner = () => {
-      const im = fiche.rgba, k = Math.min(1, 440 / Math.max(im.w, im.h) * 1.4);
+    const cote = plusieurs ? 340 : 440;
+    for(const fiche of pages){
+      const bloc = document.createElement('div');
+      bloc.className = 'osPage';
+      const image = document.createElement('div');
+      image.className = 'osImage';
+      const dessiner = () => {
+        const im = fiche.rgba, k = Math.min(1, cote / Math.max(im.w, im.h) * 1.4);
+        const src = document.createElement('canvas');
+        src.width = im.w; src.height = im.h;
+        src.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(im.d), im.w, im.h), 0, 0);
+        const cv = document.createElement('canvas');
+        cv.width = Math.round(im.w * k); cv.height = Math.round(im.h * k);
+        const cx = cv.getContext('2d');
+        cx.imageSmoothingQuality = 'high';
+        cx.drawImage(src, 0, 0, cv.width, cv.height);
+        image.replaceChildren(cv);
+      };
+      const tourner = (sens, n) => {
+        fiche.rgba = _obPivoterRgba(fiche.rgba, sens);
+        fiche.gris = obImage.pivoter(fiche.gris, sens);
+        tours.set(fiche, (tours.get(fiche) + n) % 4);
+        dessiner();
+      };
+      const bouton = (texte, titre, f) => { const b = Object.assign(document.createElement('button'), {type: 'button', textContent: texte, title: titre}); b.onclick = f; return b; };
+      const ctl = document.createElement('div');
+      ctl.className = 'osTours';
+      if(plusieurs) ctl.append(Object.assign(document.createElement('span'), {className: 'osNum', textContent: `Page ${fiche.page}${fiche.code ? ' · ' + fiche.code.code : ''}`}));
+      ctl.append(bouton('↺ ¼ tour', 'Tourner d’un quart de tour vers la gauche', () => tourner('antihoraire', 3)),
+                 bouton('⟲ ½ tour', 'Tourner d’un demi-tour', () => tourner('180', 2)),
+                 bouton('↻ ¼ tour', 'Tourner d’un quart de tour vers la droite', () => tourner('horaire', 1)));
+      bloc.append(image, ctl);
+      w.querySelector('.osPages').append(bloc);
+      dessiner();
+    }
+    q('ok').onclick = () => fermer(libelle());
+    q('annuler').onclick = () => { fermer(null); obAbandonner(); if(_bp) _bpEtat('Lecture du PDF arrêtée : la grille se remplit à la main.'); };
+    setTimeout(() => { if(_profil === 'pc') q('ok').focus(); }, 0);
+  });
+}
+
+// ── Pages du PDF à retenir (ambiguïté) ─────────────────────────
+// Plusieurs scénarios dans le PDF, schéma ou section des SSR sur plusieurs
+// pages : chaque page est montrée avec ce qui y a été reconnu, et le
+// joueur choisit la page du schéma des boards, les pages du texte (date,
+// SSR, entrées) et celles de l'OB. Le choix proposé est celui de
+// obPages.roles. → Promise : rôles retenus, null si la lecture est arrêtée.
+function _obChoisirPages(ob, ds, propose){
+  return new Promise(fin => {
+    const pages = ob.pages;
+    const choix = {schema: propose.schema, texte: new Set(propose.texte), ob: new Set(propose.ob)};
+    const voile = document.createElement('div');
+    voile.className = 'voile voileRognage';
+    const w = document.createElement('div');
+    w.className = 'fenetre fenRognage fenObPages';
+    w.setAttribute('role', 'dialog');
+    w.setAttribute('aria-modal', 'true');
+    w.setAttribute('aria-label', 'Pages du PDF à retenir');
+    w.innerHTML = `<div class="ft">Pages du PDF à retenir</div><div class="fc">
+        <div class="opAmbig"></div>
+        <p class="fnote">Pour chaque page : est-elle la page du schéma des boards, fait-elle partie du texte du scénario (date, SSR, entrées), porte-t-elle un OB à lire ?</p>
+        <div class="opPages"></div>
+        <div class="opEtat ocAlerte" aria-live="polite"></div>
+        <div class="fb"><button type="button" class="prim" data-op="ok">Valider</button><button type="button" data-op="annuler">Arrêter la lecture</button></div>
+      </div>`;
+    document.body.append(voile, w);
+    const q = x => w.querySelector(`[data-op="${x}"]`);
+    const el = (tag, props = {}, ...enf) => { const e = Object.assign(document.createElement(tag), props); e.append(...enf); return e; };
+    const fermer = r => { w.remove(); voile.remove(); ob.finSens = null; fin(r); };
+    ob.finSens = r => fermer(r);
+    w.addEventListener('keydown', e => { e.stopPropagation(); if(e.key === 'Escape'){ e.preventDefault(); fermer(null); obAbandonner(); } });
+    w.addEventListener('pointerdown', e => e.stopPropagation());
+    voile.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); });
+    _deplacableParTitre(w);
+    w.querySelector('.opAmbig').append(...propose.ambiguites.map(a => el('div', {className: 'ocAlerte', textContent: '⚠️ ' + a.texte})));
+    const liste = w.querySelector('.opPages');
+    for(const fiche of pages){
+      const d = ds.find(x => x.page === fiche.page) || {};
+      const im = fiche.rgba, k = Math.min(1, 150 / Math.max(im.w, im.h) * 1.4);
       const src = document.createElement('canvas');
       src.width = im.w; src.height = im.h;
       src.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(im.d), im.w, im.h), 0, 0);
-      const cv = document.createElement('canvas');
-      cv.width = Math.round(im.w * k); cv.height = Math.round(im.h * k);
-      const cx = cv.getContext('2d');
-      cx.imageSmoothingQuality = 'high';
-      cx.drawImage(src, 0, 0, cv.width, cv.height);
-      w.querySelector('.osImage').replaceChildren(cv);
+      const cv = el('canvas', {width: Math.round(im.w * k), height: Math.round(im.h * k), className: 'opMini'});
+      cv.getContext('2d').drawImage(src, 0, 0, cv.width, cv.height);
+      const n = fiche.page;
+      const radio = el('input', {type: 'radio', name: 'opSchema', checked: choix.schema === n});
+      radio.onchange = () => { if(radio.checked) choix.schema = n; };
+      const caseTexte = el('input', {type: 'checkbox', checked: choix.texte.has(n)});
+      caseTexte.onchange = () => { if(caseTexte.checked) choix.texte.add(n); else choix.texte.delete(n); };
+      const caseOb = el('input', {type: 'checkbox', checked: choix.ob.has(n)});
+      caseOb.onchange = () => { if(caseOb.checked) choix.ob.add(n); else choix.ob.delete(n); };
+      liste.append(el('div', {className: 'opPage'}, cv,
+        el('div', {className: 'opInfo'},
+          el('div', {className: 'opTitre', textContent: `Page ${n}`}),
+          el('div', {className: 'ocDoux', textContent: obPages.resume(d)}),
+          el('label', {className: 'coche ocLigne'}, radio, el('span', {textContent: 'Schéma des boards'})),
+          el('label', {className: 'coche ocLigne'}, caseTexte, el('span', {textContent: 'Texte : date, SSR, entrées'})),
+          el('label', {className: 'coche ocLigne'}, caseOb, el('span', {textContent: 'OB à lire'})))));
+    }
+    q('ok').onclick = () => {
+      const tri = x => [...x].sort((a, b) => a - b);
+      if(!choix.texte.size){ w.querySelector('.opEtat').textContent = 'Cocher au moins une page de texte (date, SSR).'; return; }
+      fermer(Object.assign({}, propose, {schema: choix.schema, texte: tri(choix.texte), ob: tri(choix.ob), choisi: true}));
     };
-    const tourner = (sens, n) => {
-      fiche.rgba = _obPivoterRgba(fiche.rgba, sens);
-      fiche.gris = obImage.pivoter(fiche.gris, sens);
-      tours = (tours + n) % 4;
-      dessiner();
-    };
-    q('hor').onclick = () => tourner('horaire', 1);
-    q('anti').onclick = () => tourner('antihoraire', 3);
-    q('demi').onclick = () => tourner('180', 2);
-    q('ok').onclick = () => fermer(OB_NOMS_TOURS[tours]);
     q('annuler').onclick = () => { fermer(null); obAbandonner(); if(_bp) _bpEtat('Lecture du PDF arrêtée : la grille se remplit à la main.'); };
-    dessiner();
-    setTimeout(() => { if(_profil === 'pc') q('ok').focus(); }, 0);
   });
 }
 
@@ -204,7 +311,8 @@ function _obVignettePdf(bp, fiche){
   box.hidden = false;
 }
 
-// Grille : boards lus posés, cases non lues laissées vides et signalées.
+// Grille : boards lus posés, cases non lues laissées vides et signalées
+// (à choisir dans « Carte de la fiche », section 1).
 async function _obPoserCarte(carte){
   if(!carte || (!carte.boards.length && !carte.vides.length))
     return ['schéma des boards non lu : la grille se remplit à la main'];
@@ -213,34 +321,12 @@ async function _obPoserCarte(carte){
   if(!_bp) return [];
   const msgs = [], boards = [], vides = carte.vides.slice();
   for(const b of carte.boards){
-    if(connus && !connus.has(b.nom)){ vides.push(b); msgs.push(`board ${b.numero} lu, absent de la liste VASL : à choisir`); continue; }
-    const nb = Object.assign(_boardNeuf(b.nom), {col: b.col, row: b.row, reversed: b.reversed});
-    boards.push(nb);
+    if(connus && !connus.has(b.nom)){ b.absent = true; vides.push(b); msgs.push(`board ${b.numero} lu, absent de la liste VASL : à choisir dans « Carte de la fiche »`); continue; }
     if(b.legende) msgs.push(`board ${b.numero} ${b.reversed ? 'retourné' : 'à l’endroit'} d'après la légende (${b.legende})`);
     else if(b.sens === 'incertain') msgs.push(`board ${b.numero} : sens incertain, à vérifier`);
-    // Zone hors jeu (aplat rouge du schéma) : le board est recadré comme
-    // par « Crop boards », à vérifier là si la lecture est approximative.
-    if(b.enJeu){
-      try {
-        const g = await chargerGeoBoard(b.nom);
-        let r = obCarte.recadrageLu(b.enJeu, g, {vertical: carte.vertical, reversed: b.reversed});
-        // Hexrangées nommées par la légende (« Only hexrows A-P… ») : elles
-        // priment sur la mesure de l'aplat, et sont entières.
-        if(b.plage){
-          const dernier = (g.cols || 33) - 1;
-          r = Object.assign({coord1: '', coord2: ''}, r || {}, {
-            row1: b.plage.de > 0 ? hexrow(b.plage.de).toLowerCase() : '',
-            row2: b.plage.a !== null && b.plage.a < dernier ? hexrow(b.plage.a).toLowerCase() : '',
-            plein: true});
-        }
-        if(r && cropBoard(nb, r.row1, r.row2, r.coord1, r.coord2, r.plein)){
-          const de = (a, z) => (a || z) ? `${(a || '…').toUpperCase()}–${(z || '…').toUpperCase()}` : '';
-          msgs.push(`board ${b.numero} recadré : ` + [de(r.row1, r.row2) && 'hexrangées ' + de(r.row1, r.row2),
-            de(r.coord1, r.coord2) && 'coordonnées ' + de(r.coord1, r.coord2)].filter(Boolean).join(', ')
-            + ' (Crop boards pour corriger)');
-        }
-      } catch(e){ msgs.push(`board ${b.numero} : zone hors jeu non appliquée (${e.message})`); }
-    }
+    const r = await _obBoardDeFiche(b.nom, b, carte);
+    boards.push(r.nb);
+    msgs.push(...r.msgs);
   }
   if(carte.rougeEnJeu) msgs.push('aplats rouges du schéma lus comme la partie en jeu (d’après la légende et le sens des numéros)');
   _bpPoserBoards(boards);
@@ -248,7 +334,85 @@ async function _obPoserCarte(carte){
   while(_bp.ny < carte.ny) _bpAjouterLigne();
   _bpRendre();
   msgs.unshift(`${boards.length} board${boards.length > 1 ? 's' : ''} lu${boards.length > 1 ? 's' : ''} sur la fiche`);
-  for(const v of vides) if(!v.numero) msgs.push(`board de la case ${v.col + 1},${v.row + 1} illisible : à choisir`);
+  for(const v of vides) if(!v.numero) msgs.push(`board de la case ${v.col + 1},${v.row + 1} illisible : à choisir dans « Carte de la fiche »`);
+  return msgs;
+}
+// Board nommé nom pour une case du schéma (place : col, row, reversed,
+// enJeu, plage) : posé à sa place, retourné ou non, recadré d'après la
+// zone en jeu de la case (aplat rouge), ou les hexrangées de la légende,
+// qui priment et sont entières. → {nb, msgs}
+async function _obBoardDeFiche(nom, place, carte){
+  const nb = Object.assign(_boardNeuf(nom), {col: place.col, row: place.row, reversed: !!place.reversed});
+  const msgs = [];
+  if(!place.enJeu && !place.plage) return {nb, msgs};
+  try {
+    const g = await chargerGeoBoard(nom);
+    let r = place.enJeu ? obCarte.recadrageLu(place.enJeu, g, {vertical: !!(carte && carte.vertical), reversed: nb.reversed}) : null;
+    if(place.plage){
+      const dernier = (g.cols || 33) - 1;
+      r = Object.assign({coord1: '', coord2: ''}, r || {}, {
+        row1: place.plage.de > 0 ? hexrow(place.plage.de).toLowerCase() : '',
+        row2: place.plage.a !== null && place.plage.a < dernier ? hexrow(place.plage.a).toLowerCase() : '',
+        plein: true});
+    }
+    if(r && cropBoard(nb, r.row1, r.row2, r.coord1, r.coord2, r.plein)){
+      const de = (a, z) => (a || z) ? `${(a || '…').toUpperCase()}–${(z || '…').toUpperCase()}` : '';
+      msgs.push(`board ${nom} recadré : ` + [de(r.row1, r.row2) && 'hexrangées ' + de(r.row1, r.row2),
+        de(r.coord1, r.coord2) && 'coordonnées ' + de(r.coord1, r.coord2)].filter(Boolean).join(', ')
+        + ' (Crop boards pour corriger)');
+    }
+  } catch(e){ msgs.push(`board ${nom} : zone hors jeu non appliquée (${e.message})`); }
+  return {nb, msgs};
+}
+
+// ── Correction d'un board de la fiche ───────────────────────────
+// Cases du schéma, dans l'ordre de la grille : boards lus et cases non
+// lues (ou d'un board absent de la liste VASL).
+function _obPlacesFiche(ob){
+  const c = ob && ob.carte;
+  if(!c) return [];
+  return c.boards.filter(b => !b.absent).concat(c.vides).sort((a, b) => a.row - b.row || a.col - b.col);
+}
+// Board choisi (ou corrigé) par le joueur pour une case du schéma : posé
+// dans la grille à la place de la case, retourné ou non, recadré d'après
+// la fiche. nom vide : la case est vidée. Les bouts de carte hors carte
+// sont refaits d'après la nouvelle grille (sauf s'ils ont été retirés), les overlays du scénario
+// (SSRControls) recherchés sur les boards posés. → messages
+async function _obCorrigerBoard(ob, place, nom, reversed){
+  if(!_bp || _ob !== ob) return [];
+  const avait = _obRetirerHorsCarte();
+  while(_bp.nx <= place.col) _bpAjouterColonne();
+  while(_bp.ny <= place.row) _bpAjouterLigne();
+  const c = _bp.cases[place.col + _bp.nx * place.row];
+  let msgs = [];
+  if(nom){
+    const r = await _obBoardDeFiche(nom, Object.assign({}, place, {reversed}), ob.carte);
+    if(!_bp || _ob !== ob) return [];
+    _bpOublierCase(c);
+    _bpPoser(c, r.nb);
+    msgs = [`case ${place.col + 1},${place.row + 1} : board ${nom}${reversed ? ' retourné' : ''} posé`, ...r.msgs];
+  } else {
+    _bpOublierCase(c);
+    _bpPoser(c, null);
+    msgs = [`case ${place.col + 1},${place.row + 1} vidée`];
+  }
+  _bpRemplirListe(c);
+  place.choix = {nom, reversed};
+  _bpRendre();
+  // Bouts de carte hors carte refaits d'après la nouvelle grille, sauf
+  // si le joueur les a retirés (bouton « Retirer hors carte »).
+  if(avait || !ob.horsCarteRetire) msgs.push(...await _obHorsCarte(ob));
+  if(!_bp || _ob !== ob) return msgs;
+  // La proposition suit la grille : overlays du scénario des boards posés,
+  // overlays des SSR sans board quand il n'y en a qu'un.
+  const p = ob.prop;
+  if(p && !p.appliquee && !p.ignoree){
+    const n = await _obProposition(ob);
+    p.sso = n.sso;
+    const noms = _bpBoardsControles().filter(b => !b.horsCarte).map(b => b.name);
+    if(noms.length === 1) for(const o of p.overlays) if(!o.board) o.board = noms[0];
+    _obMajBoutonCarte();
+  }
   return msgs;
 }
 
@@ -370,7 +534,8 @@ function _obMajBoutonHorsCarte(){
 async function obBasculerHorsCarte(){
   const ob = _ob;
   if(!_bp || !ob) return;
-  if(_obRetirerHorsCarte()){ _obMajBoutonHorsCarte(); _bpEtat('bouts de carte hors carte retirés'); return; }
+  if(_obRetirerHorsCarte()){ ob.horsCarteRetire = true; _obMajBoutonHorsCarte(); _bpEtat('bouts de carte hors carte retirés'); return; }
+  ob.horsCarteRetire = false;
   const msgs = await _obHorsCarte(ob);
   if(_bp) _bpEtat(msgs.length ? msgs.join(' · ') : 'aucune entrée par un bord de la carte trouvée sur la fiche');
 }
@@ -396,9 +561,18 @@ const _obNomBoardLu = (n, noms) => !n ? (noms.length === 1 ? noms[0] : '') : /^\
 async function _obProposition(ob){
   const a = ob.ssr, boards = _bpBoardsControles(), noms = boards.filter(b => !b.horsCarte).map(b => b.name);
   const p = {mois: a && a.date ? a.date.mois : null, date: a ? a.date : null, effets: [], sso: [], overlays: [],
-             aVerifier: a ? a.aVerifier : [], ssr: a ? a.ssr : [], section: !!(a && a.section), lu: !!a, appliquee: false};
+             aVerifier: a ? a.aVerifier : [], ssr: a ? a.ssr : [], section: !!(a && a.section), lu: !!a, appliquee: false,
+             modules: a && a.modules ? a.modules : [], rubble: []};
   if(a) for(const e of a.effets){
     if(e.date) continue;
+    // Rubble Generation Check : déroulé sur la carte après Ok
+    // (js/ob-decombres.js) ; boards nommés comme dans la grille.
+    if(e.rubbleCheck){
+      const r = e.rubbleCheck;
+      p.rubble.push({ssr: e.ssr, portee: Object.assign({}, r, {boards: r.boards.map(n => _obNomBoardLu(n, noms)),
+        hexes: r.hexes.map(h => ({board: _obNomBoardLu(h.board, noms), hex: h.hex}))})});
+      continue;
+    }
     if(e.overlay){
       const o = e.overlay;
       p.overlays.push(o.illisible
@@ -683,8 +857,8 @@ function _obOuvrirCarteFiche(){
   };
   actualiser.onclick = dessinerMini;
   section('1. Boards et zone en jeu', mini,
-    el('div', {className: 'ocDoux', textContent: 'À comparer au schéma de la fiche : numéros, place, sens des boards. En rouge transparent : la partie hors jeu (Crop boards). À corriger dans la grille, puis « Actualiser ».'}),
-    actualiser);
+    el('div', {className: 'ocDoux', textContent: 'À comparer au schéma de la fiche : numéros, place, sens des boards. En rouge transparent : la partie hors jeu (Crop boards). Un board mal lu ou illisible se choisit ci-dessous ; le reste se corrige dans la grille, puis « Actualiser ».'}),
+    actualiser, _obChoixBoards(ob, {el, fige, etat, rouvrir: () => { obFermerCarteFiche(); _obOuvrirCarteFiche(); }}));
   w._dessinerMini = dessinerMini;
 
   // Date
@@ -735,6 +909,16 @@ function _obOuvrirCarteFiche(){
   ajout.onclick = () => { const o = {coche: true, nom: '', board: noms.length === 1 ? noms[0] : '', hex1: '', hex2: ''}; p.overlays.push(o); liste.append(ligneOvr(o)); };
   section('5. Overlays des SSR', ...(p.overlays.length ? [] : [el('div', {className: 'ocDoux', textContent: 'Aucun overlay cité par les SSR.'})]), liste, ajout);
 
+  // SSR de module (« See TotR SSR ») et Rubble Generation Check
+  if(p.modules.length || p.rubble.length){
+    const lignes = [];
+    for(const m of p.modules) lignes.push(el('div', {className: 'ocDoux', textContent: m === 'TotR'
+      ? 'SSR TotR (Twilight of the Reich) en vigueur : règles de jeu et de mise en place à appliquer par les joueurs ; achats WFP (TotR3) non traités ici.'
+      : `SSR ${m} en vigueur : à appliquer par les joueurs.`}));
+    for(const r of p.rubble) lignes.push(el('div', {textContent: `${r.ssr ? 'SSR ' + r.ssr + ' : ' : ''}${_obLibPortee(r.portee)} — proposé après Ok, sur la carte en place (fenêtre « Rubble Generation Check »), avant la mise en place.`}));
+    section('6. SSR de module', ...lignes);
+  }
+
   // À vérifier, texte lu
   if(p.aVerifier.length) section('À vérifier à la main', ...p.aVerifier.map(r =>
     el('div', {className: 'ocAlerte', textContent: `${r.n ? 'SSR ' + r.n : 'SSR'} : ${r.texte}`})));
@@ -762,6 +946,78 @@ function _obOuvrirCarteFiche(){
   };
   setTimeout(() => { if(_profil === 'pc') q('appliquer').focus(); dessinerMini(); }, 0);
 }
+// Cases du schéma de la fiche, une ligne chacune : la découpe de la case,
+// ce qui y a été lu, et le board à y mettre — numéros lus proposés
+// (boutons), ou tout board de la liste VASL (champ et liste) — avec son
+// sens. Une case illisible est signalée et attend un choix ; « Poser »
+// met le board dans la grille (_obCorrigerBoard) et redessine la fenêtre.
+function _obChoixBoards(ob, {el, fige, etat, rouvrir}){
+  const places = _obPlacesFiche(ob), box = el('div', {className: 'ocBoards'});
+  if(!places.length) return box;
+  const fiche = ob.fiche;
+  const nomsVasl = (_bp && _bp.liste || []).map(nomDuLibelle);
+  const dl = el('datalist', {id: 'ocBoardsVasl'});
+  for(const n of [...new Set(nomsVasl)]) dl.append(el('option', {value: n}));
+  box.append(dl);
+  const normaliser = t => { t = String(t || '').trim(); return /^\d{1,2}$/.test(t) ? obCarte.nomBoard(t) : t; };
+  for(const pl of places){
+    // board dans la grille à la place de la case (hors carte retiré)
+    const dec = _bp && _bp.horsCarte ? _bp.horsCarte.decalage : {col: 0, row: 0};
+    const cg = _bp && _bp.cases[pl.col + dec.col + (_bp.nx) * (pl.row + dec.row)];
+    const dansGrille = cg && cg.board && !cg.board.horsCarte ? cg.board : null;
+    const illisible = !pl.numero, absent = !!pl.absent;
+    const lig = el('div', {className: 'ocBoard' + (illisible || absent ? ' ocIllisible' : '')});
+    // Découpe de la case sur la fiche
+    const [x, y, w, h] = pl.cas, k = Math.min(1, 150 / w, 60 / h) * 1.5;
+    const src = document.createElement('canvas');
+    src.width = w; src.height = h;
+    const d = new Uint8ClampedArray(w * h * 4);
+    for(let j = 0; j < h; j++) d.set(fiche.rgba.d.subarray(((y + j) * fiche.rgba.w + x) * 4, ((y + j) * fiche.rgba.w + x + w) * 4), j * w * 4);
+    src.getContext('2d').putImageData(new ImageData(d, w, h), 0, 0);
+    const cv = el('canvas', {className: 'ocDecoupe', width: Math.round(w * k), height: Math.round(h * k), title: 'Case du schéma de la fiche'});
+    cv.getContext('2d').drawImage(src, 0, 0, cv.width, cv.height);
+    // Ce qui a été lu
+    const lu = illisible ? 'numéro illisible'
+      : `lu « ${pl.numero} »${pl.conf ? ` (${Math.round(pl.conf)} %)` : ''}${absent ? ', absent de la liste VASL' : ''}`;
+    const sens = pl.legende ? `${pl.reversed ? 'retourné' : 'à l’endroit'} d’après la légende (${pl.legende})`
+      : pl.sens === 'incertain' ? 'sens incertain' : pl.sens ? (pl.reversed ? 'retourné' : 'à l’endroit') : '';
+    const info = el('div', {className: 'ocBoardInfo'},
+      el('div', {textContent: `Case ${pl.col + 1},${pl.row + 1} : ${lu}`, className: illisible || absent ? 'ocAlerte' : ''}),
+      sens ? el('div', {className: 'ocDoux', textContent: sens}) : '',
+      el('div', {className: 'ocDoux', textContent: dansGrille ? `Dans la grille : ${dansGrille.name}${dansGrille.reversed ? ' (retourné)' : ''}` : 'Dans la grille : case vide'}));
+    // Choix
+    const champ = el('input', {value: dansGrille ? dansGrille.name : (pl.propositions && pl.propositions[0] ? pl.propositions[0].nom : ''),
+      placeholder: 'board', disabled: fige(), autocomplete: 'off', spellcheck: false});
+    champ.setAttribute('list', 'ocBoardsVasl');
+    champ.setAttribute('aria-label', `Board de la case ${pl.col + 1},${pl.row + 1}`);
+    champ.style.width = '5em';
+    const ret = el('input', {type: 'checkbox', checked: dansGrille ? !!dansGrille.reversed : !!pl.reversed, disabled: fige()});
+    const poser = el('button', {type: 'button', textContent: dansGrille ? 'Corriger' : 'Poser', disabled: fige(),
+      title: 'Mettre ce board dans la grille, à la place de la case, recadré d’après la fiche'});
+    const props = (pl.propositions || []).filter(x => !dansGrille || x.nom !== dansGrille.name).map(x =>
+      el('button', {type: 'button', className: 'ocPropo', textContent: x.nom, disabled: fige(),
+        title: `Lu « ${x.board} » à ${x.conf} %`, onclick: () => { champ.value = x.nom; champ.focus(); }}));
+    poser.onclick = async () => {
+      const nom = normaliser(champ.value);
+      if(nom && nomsVasl.length && !nomsVasl.includes(nom)){ etat(`⚠️ board « ${nom} » absent de la liste VASL`); champ.focus(); return; }
+      poser.disabled = true;
+      etat(nom ? `Board ${nom} en cours de pose…` : 'Case vidée…');
+      try {
+        const msgs = await _obCorrigerBoard(ob, pl, nom, ret.checked);
+        _obNotePdf(msgs);
+        rouvrir();
+        if(_obFc) _obFc.w.querySelector('.ocEtat').replaceChildren(...msgs.map(t => el('div', {textContent: t})));
+      } catch(e){ etat('⚠️ ' + e.message); poser.disabled = false; }
+    };
+    champ.addEventListener('keydown', e => { if(e.key === 'Enter'){ e.preventDefault(); poser.click(); } });
+    const choix = el('div', {className: 'ocBoardChoix'},
+      ...(props.length ? [el('span', {className: 'ocDoux', textContent: 'Proposé : '}), ...props] : []),
+      champ, el('label', {className: 'coche'}, ret, el('span', {textContent: 'retourné'})), poser);
+    lig.append(cv, info, choix);
+    box.append(lig);
+  }
+  return box;
+}
 // Messages ajoutés sous la vignette de la fiche.
 function _obNotePdf(msgs){
   const n = _bp && _bp.w.querySelector('.bpPdfNote');
@@ -783,14 +1039,29 @@ function _obMajBoutonCarte(){
 }
 
 // ── 2. L'OB, lu en tâche de fond ────────────────────────────────
+// Chaque page retenue pour l'OB (ob.pagesOb) l'une après l'autre ; ses
+// cases gardent leur page (c.fiche, c.page), pour la découpe et la relecture.
 async function _obLireOb(ob){
+  const pages = ob.pagesOb && ob.pagesOb.length ? ob.pagesOb : [ob.fiche];
+  ob.cases = []; ob.sg = [];
   try {
-    await obLecture.lireFiche(ob.fiche, {
-      arret: () => ob.arret,
-      surSeparation: sep => { if(_ob !== ob) return; ob.sep = sep; ob.cases = sep.cases; if(ob.fen) _obRendre(); },
-      avantLecture: (cases, cadres) => _obSousGroupes(ob, cases, cadres),
-      surCase: c => { if(_ob === ob && ob.fen) _obRendreCase(c); _obMajEtat(); },
-    });
+    for(const page of pages){
+      if(ob.arret || _ob !== ob) break;
+      // Une page autre que celle du schéma est une page de suite : son OB
+      // commence en haut, sous le titre.
+      await obLecture.lireFiche(page, {
+        arret: () => ob.arret, suite: page !== ob.fiche,
+        surSeparation: sep => {
+          if(_ob !== ob) return;
+          for(const c of sep.cases){ c.fiche = page; c.page = page.page; }
+          ob.sep = ob.sep || sep;
+          ob.cases = ob.cases.concat(sep.cases);
+          if(ob.fen) _obRendre();
+        },
+        avantLecture: (cases, cadres) => _obSousGroupes(ob, cases, cadres, page),
+        surCase: c => { if(_ob === ob && ob.fen) _obRendreCase(c); _obMajEtat(); },
+      });
+    }
   } catch(e){
     if(!(e && e.message === OB_ARRET) && _ob === ob) ob.erreur = e.message || String(e);
   }
@@ -801,16 +1072,16 @@ function _obProgression(){ _obMajEtat(); }
 // Sous-groupes (une formation : ses pions sur une rangée, son titre
 // au-dessus) : titres lus avant les pions, pour que la nation nommée dans
 // l'en-tête du cadre (« (Romanian) 14th Infantry Division ») serve à les lire.
-async function _obSousGroupes(ob, cases, cadres){
+async function _obSousGroupes(ob, cases, cadres, page = ob.fiche){
   const sg = obLecture.sousGroupes(cases);
   for(const s of sg){
     s.nat = s.cases[0].nat;
     for(const c of s.cases) c.sg = s;
   }
-  ob.sg = sg;
+  ob.sg = (ob.sg || []).concat(sg);
   if(ob.fen) _obRendre();
   try {
-    await obLecture.lireTitres(ob.fiche, sg, cadres, {arret: () => ob.arret,
+    await obLecture.lireTitres(page, sg, cadres, {arret: () => ob.arret,
       surTitre: x => { if(_ob === ob) _obRendreSg(x); }});
   } catch(e){ if(e && e.message === OB_ARRET) throw e; }
   obLecture.nationsDesTitres(sg);
@@ -834,7 +1105,9 @@ function obFermetureBoards(valide){
   if(_ob && !valide && !_ob.fen) obAbandonner();
 }
 function obApresBoards(){
-  if(_ob && !_ob.fen) ouvrirPanneauOb();
+  if(!_ob || _ob.fen) return;
+  if(_ob.prop && _ob.prop.rubble.length && !_ob.decombres) _obOuvrirDecombres(() => ouvrirPanneauOb());
+  else ouvrirPanneauOb();
 }
 
 // ── 3. Le panneau « OB du scénario » ────────────────────────────
@@ -850,6 +1123,7 @@ async function ouvrirPanneauOb(){
     <div class="fc"><div class="obEtat"><progress value="0" max="1"></progress><span></span>
       <button type="button" data-ob="arreter">Arrêter</button>
       <button type="button" class="prim" data-ob="valider" hidden title="L’OB est en place : terminer (les pions posés restent sur la carte)">Valider</button>
+      <button type="button" data-ob="decombres" hidden title="Rubble Generation Check (SSR TotR4.3) demandé par la fiche, avant la mise en place">Décombres…</button>
       <button type="button" data-ob="boites" hidden title="Poser chaque formation sur la carte, dans un panneau de notes VASL Tools à son nom et aux couleurs de sa nation">Poser en boîtes</button></div>
       <div class="obCorps"></div>
       <p class="fnote">Glisser un pion vers la carte, ou cliquer pour le poser au centre ; au doigt, toucher puis toucher la carte.
@@ -868,6 +1142,9 @@ async function ouvrirPanneauOb(){
   w.addEventListener('keydown', e => { if(e.key === 'Escape'){ e.preventDefault(); _obQuitter(); } });
   w.querySelector('[data-ob="boites"]').onclick = () => _obPoserBoites(ob.sg || []);
   w.querySelector('[data-ob="valider"]').onclick = () => _obValider();
+  const bd = w.querySelector('[data-ob="decombres"]');
+  bd.hidden = !(ob.prop && ob.prop.rubble.length);
+  bd.onclick = () => _obOuvrirDecombres();
   w.querySelector('[data-ob="arreter"]').onclick = () => { ob.arret = true; obOcr.arreter(); _obMajEtat(); };
   try { await chargerBDD(); } catch(e){}
   if(_ob !== ob) return;
@@ -967,9 +1244,10 @@ function _obRendre(){
   if(!ob.sep){ corps.textContent = 'Séparation des OB…'; return; }
   corps.replaceChildren();
   const groupes = new Map();
-  const ordre = ob.sg ? ob.sg.flatMap(x => x.cases) : ob.cases;
+  // pages dans l'ordre ; une case pas encore rangée dans une formation suit
+  const ordre = ob.sg ? ob.sg.flatMap(x => x.cases).concat((ob.cases || []).filter(c => !c.sg)) : ob.cases;
   for(const c of ordre){
-    const k = String(c.nat) + '|' + c.groupe;
+    const k = (c.page || 0) + '|' + String(c.nat) + '|' + c.groupe;
     if(!groupes.has(k)) groupes.set(k, {nat: c.nat, groupe: c.groupe, cases: []});
     groupes.get(k).cases.push(c);
   }
@@ -1029,7 +1307,8 @@ async function _obChangerNation(gr, nat){
   try { await obOcr.demarrer({surProgression: _obProgression}); } catch(e){ return; }
   ob.arret = false; ob.fini = false;
   await Promise.all(gr.cases.map(async c => {
-    try { Object.assign(c, await obLecture.lireCase({g: ob.fiche.gris, rgba: ob.fiche.rgba}, c.cas, nat)); }
+    const f = c.fiche || ob.fiche;
+    try { Object.assign(c, await obLecture.lireCase({g: f.gris, rgba: f.rgba}, c.cas, nat)); }
     catch(e){ c.verdict = 'erreur de lecture'; c.pion = {genre: 'inconnu'}; }
     if(_ob === ob) { _obRendreCase(c); _obMajEtat(); }
   }));
@@ -1038,13 +1317,13 @@ async function _obChangerNation(gr, nat){
 
 // Découpe du scan (la case et ses chiffres rouges dessous).
 function _obDecoupe(c){
-  const f = _ob.fiche.rgba, [x, y, w, h] = c.cas;
+  const f = (c.fiche || _ob.fiche).rgba, [x, y, w, h] = c.cas;
   const z = obImage.trancheCouleur(f, y, y + Math.round(h * 1.5), x, x + w);
   const cv = document.createElement('canvas');
   cv.width = z.w; cv.height = z.h;
   cv.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(z.d), z.w, z.h), 0, 0);
   cv.className = 'obScan';
-  cv.title = 'Case lue sur la fiche';
+  cv.title = 'Case lue sur la fiche' + (c.page && _ob.pages && _ob.pages.length > 1 ? `, page ${c.page}` : '');
   return cv;
 }
 
@@ -1321,6 +1600,181 @@ function _obVignette(c, k){
     else _poserAuCentre(x);
   }, {appuiLong: 300}));
   return d;
+}
+
+// ── Rubble Generation Check (SSR TotR4.3, js/ob-decombres.js) ────
+// Après Ok des boards, avant la mise en place : la carte LOS donne les
+// bâtiments visés par la SSR (cochés, à corriger) ; « Lancer les DR »
+// lance chaque DR avec les dés de l'application (au chat, au log et en
+// réseau : l'adversaire voit les mêmes jets), enchaîne les chutes de
+// décombres, puis propose les pions (Stone Rubble, Wood Rubble, Debris) ;
+// « Poser les pions » les pose au fond de leur hexagone.
+const _obLibPortee = r => {
+  const ou = r.hexes.length ? `du bâtiment ${r.hexes.map(h => (h.board || '') + h.hex).join(', ')}`
+    : `de tous les bâtiments${r.multi ? ' de plusieurs hexagones' : ''}${r.boards.length ? ` du board ${r.boards.join(', ')}` : ''}`;
+  return `Rubble Generation Check (${(obDecombres.MODULES[r.module] || {}).regle || 'SSR ' + r.module}) ${ou}`;
+};
+const OB_DC_TYPES = {pierre: 'Stone Rubble', bois: 'Wood Rubble', debris: 'Debris'};
+let _obDc = null;    // {w, suite}
+function _obFermerDecombres(continuer){
+  if(!_obDc) return;
+  const suite = _obDc.suite;
+  _obDc.w.remove();
+  _obDc = null;
+  if(continuer && suite) suite();
+}
+// Pions de décombres déjà sur la carte : cle d'hexagone → type.
+function _obDecombresPoses(m){
+  const out = new Map();
+  for(const q of vivants()){
+    const n = lirePiece(q).nomBase || q.nom || '';
+    const t = /Wood(en)? Rubble/i.test(n) ? 'bois' : /Rubble/i.test(n) ? 'pierre' : /^Debris/i.test(n) ? 'debris' : null;
+    if(!t) continue;
+    const h = _hexDe(m, q.x, q.y);
+    if(h) out.set((h.board || '') + h.getName(), t);
+  }
+  return out;
+}
+// Centre d'un hexagone de la carte LOS, en coordonnées de la carte.
+const _obCentreHex = h => { const c = h.getHexCenter(), z = _losZoom(); return {x: c.x * z + BOARD_MARGIN, y: c.y * z + BOARD_MARGIN}; };
+
+async function _obOuvrirDecombres(suite){
+  const ob = _ob;
+  if(!ob || !ob.prop || !ob.prop.rubble.length) return;
+  if(_obDc){ _obDc.w.hidden = false; if(suite) _obDc.suite = suite; return; }
+  const d = ob.decombres || (ob.decombres = {groupes: null, resultat: null, poses: false});
+  const w = document.createElement('div');
+  w.className = 'fenetre fenOb fenObDc';
+  w.setAttribute('role', 'dialog');
+  w.setAttribute('aria-label', 'Rubble Generation Check');
+  w.innerHTML = `<div class="ft">Rubble Generation Check<span class="obBoutons"><button type="button" class="obFermer" data-dc="fermer" aria-label="Fermer" title="Fermer (le bouton « Décombres… » du panneau de l’OB la rouvre)">×</button></span></div>
+    <div class="fc"><div class="obEtat"><span>Carte LOS…</span></div><div class="obCorps dcCorps"></div>
+      <div class="fb"><button type="button" class="prim" data-dc="lancer" hidden>Lancer les DR</button><button type="button" class="prim" data-dc="poser" hidden>Poser les pions</button><button type="button" data-dc="suite">Plus tard</button></div></div>`;
+  document.body.appendChild(w);
+  _obDc = {w, suite};
+  w.addEventListener('pointerdown', e => e.stopPropagation());
+  w.addEventListener('keydown', e => { e.stopPropagation(); if(e.key === 'Escape'){ e.preventDefault(); _obFermerDecombres(true); } });
+  _deplacableParTitre(w);
+  for(const b of w.querySelectorAll('.ft button')) b.addEventListener('pointerdown', e => e.stopPropagation());
+  const q = s => w.querySelector(`[data-dc="${s}"]`);
+  const el = (tag, props = {}, ...enf) => { const e = Object.assign(document.createElement(tag), props); e.append(...enf); return e; };
+  const etat = t => { w.querySelector('.obEtat span').textContent = t; };
+  const corps = w.querySelector('.dcCorps');
+  q('fermer').onclick = q('suite').onclick = () => _obFermerDecombres(true);
+
+  const {map: m, complet} = await carteLOS();
+  if(_obDc === null || _obDc.w !== w) return;
+  if(!m || !complet){
+    etat('⚠️ Données LOS de la carte indisponibles : le contrôle est à faire à la main.');
+    corps.append(...ob.prop.rubble.map(r => el('p', {textContent: `${r.ssr ? 'SSR ' + r.ssr + ' : ' : ''}${_obLibPortee(r.portee)}.`})),
+      el('p', {className: 'fnote', textContent: 'Pions : Stone Rubble (bâtiment en pierre), Wood Rubble (en bois), Debris (routes et vergers adjacents).'}));
+    return;
+  }
+  if(!d.groupes) d.groupes = ob.prop.rubble.map(r => ({r, liste: obDecombres.batiments(m, r.portee)}));
+
+  const rendre = () => {
+    corps.replaceChildren();
+    const fige = !!d.resultat;
+    let nbHex = 0;
+    for(const {r, liste} of d.groupes){
+      const mod = r.portee.module;
+      corps.append(el('h4', {textContent: `${r.ssr ? 'SSR ' + r.ssr + ' : ' : ''}${_obLibPortee(r.portee)}`}));
+      if(!liste.length){ corps.append(el('div', {className: 'ocAlerte', textContent: 'Aucun bâtiment trouvé sur la carte pour cette SSR (board absent, ou sans bâtiment).'})); continue; }
+      // Après les DR, seuls les bâtiments contrôlés restent : le résultat
+      // suit sans défiler.
+      const montres = fige ? liste.filter(b => b.coche) : liste;
+      if(fige && montres.length < liste.length)
+        corps.append(el('div', {className: 'ocDoux', textContent: `${liste.length - montres.length} bâtiment(s) non contrôlé(s).`}));
+      for(const b of montres){
+        const c = el('input', {type: 'checkbox', checked: b.coche, disabled: fige});
+        c.onchange = () => { b.coche = c.checked; rendre(); };
+        const niv = Math.max(...b.hexes.map(x => x.niveaux));
+        const mat = b.mixte ? 'pierre et bois' : b.bois ? 'bois' : 'pierre';
+        const jets = b.mixte ? `pierre : ${obDecombres.texteSeuils(false, niv, mod)} · bois : ${obDecombres.texteSeuils(true, niv, mod)}`
+          : obDecombres.texteSeuils(b.bois, niv, mod);
+        corps.append(el('label', {className: 'coche ocLigne' + (b.multi ? '' : ' dcSeul'),
+          title: b.hexes.map(x => `${x.nom} : ${x.terrain}`).join('\n')}, c,
+          el('span', {textContent: `${b.nom} — ${mat}, ${niv ? niv + ' niveau' + (niv > 1 ? 'x' : '') + ' au-dessus du sol' : 'de plain-pied'}${b.multi ? '' : ' (un seul hexagone)'} · ${jets}`})));
+        if(b.coche) nbHex += b.hexes.length;
+      }
+    }
+    if(!fige){
+      corps.append(el('p', {className: 'fnote', textContent: 'Un DR par hexagone coché : Final DR ≥ 9 (+1 bois) → décombres ; un hexagone à étages fait aussitôt un DR de chute (dé coloré +1 par niveau : 5-6 Debris dans les routes et vergers adjacents, ≥ 7 décombres qui tombent du côté du dé blanc, 1 = nord). Les bâtiments d’un seul hexagone sont décochés quand la fiche ne vise que les bâtiments de plusieurs hexagones.'}));
+      etat(`${nbHex} hexagone(s) à contrôler, avant toute mise en place.`);
+      q('lancer').hidden = false;
+      q('lancer').disabled = !nbHex;
+      q('poser').hidden = true;
+      return;
+    }
+    // Résultat : le récit, puis les pions proposés.
+    q('lancer').hidden = true;
+    const res = d.resultat;
+    corps.append(el('h4', {textContent: `Résultat (${res.drs} DR)`}),
+      el('ol', {className: 'dcRecit'}, ...res.etapes.map(e => el('li', {className: e.niveau ? 'dcChute' : '', textContent: `${e.nom} : ${e.texte}`}))));
+    if(!res.poses.length){
+      corps.append(el('div', {className: 'ocDoux', textContent: 'Aucun hexagone en décombres : rien à poser.'}));
+      etat('Contrôle fait.');
+      q('poser').hidden = true;
+      q('suite').textContent = 'Continuer';
+      return;
+    }
+    corps.append(el('h4', {textContent: 'Pions à poser'}), ...res.poses.map(p => {
+      const c = el('input', {type: 'checkbox', checked: p.coche !== false, disabled: d.poses});
+      c.onchange = () => { p.coche = c.checked; };
+      return el('label', {className: 'coche ocLigne'}, c, el('span', {textContent: `${p.nom} : ${OB_DC_TYPES[p.type]}${p.remplace ? ' (remplace le Debris)' : ''}`}));
+    }));
+    q('poser').hidden = d.poses;
+    etat(d.poses ? 'Pions posés. Ensuite : ce que la fiche fait après le contrôle (condition de victoire notée en secret, achats WFP…), puis la mise en place.'
+      : 'Vérifier, puis « Poser les pions » (au fond de leur hexagone).');
+    q('suite').textContent = d.poses ? 'Continuer' : 'Plus tard';
+  };
+
+  q('lancer').onclick = () => {
+    if(d.resultat) return;
+    const deja = _obDecombresPoses(m);
+    const coches = d.groupes.flatMap(g => g.liste.filter(b => b.coche));
+    if(!coches.length) return;
+    rapport(`Rubble Generation Check (${(obDecombres.MODULES[d.groupes[0].r.portee.module] || {}).regle || 'TotR4.3'}) : ${coches.reduce((t, b) => t + b.hexes.length, 0)} hexagone(s), bâtiments ${coches.map(b => b.nom).join(' ; ')}`);
+    const etapes = [], poses = new Map();
+    let drs = 0;
+    for(const g of d.groupes){
+      const r = obDecombres.derouler(m, g.liste, cat => { const x = lancerDR(cat); return {c: x.c, b: x.b}; },
+        {module: g.r.portee.module, dejaPose: k => (poses.get(k) || {}).type || deja.get(k) || null});
+      etapes.push(...r.etapes); drs += r.drs;
+      for(const p of r.poses) poses.set(p.cle, p);
+    }
+    for(const e of etapes) rapport(`${'  '.repeat(e.niveau)}${e.nom} : ${e.texte}`);
+    d.resultat = {etapes, drs, poses: [...poses.values()]};
+    rendre();
+  };
+
+  q('poser').onclick = async () => {
+    if(d.poses || !d.resultat) return;
+    q('poser').disabled = true;
+    try { await chargerBDD(); } catch(e){}
+    if(_obDc === null || _obDc.w !== w) return;
+    const slots = {};
+    for(const [t, x] of Object.entries(obDecombres.PIONS)) slots[t] = _obSlot(x.gpid, x.image);
+    const manque = Object.entries(slots).filter(([t, x]) => !x && d.resultat.poses.some(p => p.type === t)).map(([t]) => OB_DC_TYPES[t]);
+    if(manque.length){ etat(`⚠️ ${manque.join(', ')} absent(s) de la palette chargée : rien posé.`); q('poser').disabled = false; return; }
+    const faits = [];
+    for(const p of d.resultat.poses){
+      if(p.coche === false) continue;
+      const def = developperDefinition(slots[p.type].cmd);
+      if(!def) continue;
+      const c = _obCentreHex(p.h), pos = positionDepot(c.x, c.y);
+      // Des décombres remplacent le Debris de l'hexagone.
+      if(p.type !== 'debris')
+        for(const x of pile(cle({x: pos.x, y: pos.y}))) if(/^Debris/i.test(lirePiece(x).nomBase || x.nom || '')) retirer(x, true);
+      const pion = poserTraits(def.T, def.S, pos.x, pos.y, null, 1);
+      executerTouche(pion, TOUCHE_MOUVEMENT);
+      faits.push(`${OB_DC_TYPES[p.type]} ${p.nom}`);
+    }
+    if(faits.length) rapport(`Rubble Generation Check : ${faits.join(', ')}`);
+    d.poses = true;
+    rendre();
+  };
+  rendre();
 }
 
 // ── 4. Les boîtes : un panneau de notes VASL Tools par formation ──
