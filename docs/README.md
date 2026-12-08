@@ -45,6 +45,31 @@ hexrangées entières. Les aplats rouges marquent d'ordinaire la partie hors
 jeu ; quand le sens des numéros ne s'accorde avec la légende que si le
 rouge est la partie jouable (ASL 137), ils sont lus ainsi.
 
+**Bouts de carte hors carte.** Quand la fiche fait entrer des unités par un
+bord de la carte, la grille reçoit de quoi les poser en attendant leur tour
+(`js/ob-horscarte.js`) :
+
+- **le bord d'entrée** se déduit des hexagones cités (« on/between 2K10 and
+  2M10 », « 20X0—20Z0 ») : leur place sur la carte assemblée dit le bord,
+  quel que soit le sens de la fiche. Un bord seulement nommé (« Enter on
+  Turn 2 along the north edge ») suit le sens de la carte : nord en haut, ou
+  à droite quand les boards sont dessinés debout. Les sorties ne comptent
+  pas ;
+- **bord de board** : une colonne ou une rangée de board vierge est ajoutée
+  le long de ce bord, coins compris, sur 3 hexagones de profondeur. Elle
+  est recadrée pour que la grille d'hexagones continue celle du board
+  voisin (même parité de colonne, même décalage vertical) : à côté d'un
+  board entier, 00 ; à côté d'un demi-board (12a, 12b… : 17 × 20 hexagones),
+  **00a** ou **00b**, de la même taille ;
+- **ligne de recadrage** (« Only hexrows A-P… ») : le recadrage des boards
+  de ce bord est plutôt étendu de 3 hexagones, hors jeu (J36 : les
+  renforts allemands du bord nord attendent sur les colonnes Q-S du 8 et
+  O-Q du 20).
+
+La miniature de la carte voile ces bouts de gris. Le bouton **« Hors
+carte »** du dialogue des boards les retire, ou les remet d'après la grille
+du moment (après avoir corrigé un board mal lu, par exemple).
+
 La date et les SSR de la fiche règlent ensuite le terrain, comme le ferait
 le joueur dans « Terrain SSR » puis « Add overlays » (le texte vient de la
 couche texte du PDF, sinon d'un OCR de toute la page, lu pendant le
@@ -86,6 +111,16 @@ Terrain SSR et Add overlays.
 **Étape 3 : OB du scénario.** Une fois l'OB lu, « Valider » termine : le
 panneau se ferme, les pions posés restent sur la carte (confirmation s'il
 en reste à poser).
+
+La nation de chaque OB (et de chaque formation) se choisit dans une liste
+classée par camp : **Axe** (German, Italian, Eritrean, Japanese, Finnish,
+Axis Minor, Hungarian, Vichy French) et **Alliés** (American et ses
+variantes, British, Russian, French, Free French, Chinese, Allied Minor,
+Polish, Ethiopian, Partisan) ; le camp s'affiche à côté du nom. Free French
+et Vichy French se lisent avec les pions French de VASL, mais gardent leur
+nom et leur boîte VASL Tools ; ils sont aussi reconnus dans les titres de
+formation (« (Vichy French) … ») et sur la piste des tours. Une nation des
+données qui ne serait rangée dans aucun camp apparaît sous « Autres ».
 
 Dans le panneau « OB du scénario », chaque ligne a son bouton : « Changer… »
 pour un pion reconnu, « Autre… » pour un pion ambigu, « Palette… » pour un
