@@ -878,6 +878,7 @@ body:not([data-terminal=pc]) .fenBoards .bpPdf{width:110px}
 .fenOb .obFermer{background:none;border:none;color:#fff;font-size:18px;line-height:1;min-width:28px;min-height:28px;cursor:pointer}
 body:not([data-terminal=pc]) .fenOb .obFermer{min-width:44px;min-height:44px;font-size:22px}
 .fenOb .fc{display:flex;flex-direction:column;gap:8px;min-height:0;flex:1;overflow:hidden}
+.fenOb .obRubble{font-size:12px;color:#d9822b}
 .fenOb .obEtat{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--menu-doux)}
 .fenOb .obEtat progress{width:120px;flex:none}
 .fenOb .obEtat span{flex:1}
@@ -953,6 +954,10 @@ body:not([data-terminal=pc]) .fenOb{left:0;right:0;top:0;width:100%;height:100%;
 .fenObDc .dcRecit{margin:0;padding-left:22px;font-size:12px;color:var(--menu-texte)}
 .fenObDc .dcRecit li.dcChute{list-style:none;margin-left:14px;color:var(--menu-doux)}
 .fenObDc .fb{display:flex;gap:6px;justify-content:flex-end}
+/* Rubble Generation Check au clic : la carte reste visible pour y cliquer. */
+/* Son bouton : le pion Stone Rubble sur le vert de l'Open Ground (board VASL). */
+.actRubble .icPion{background:rgb(175,188,106);border-radius:3px}
+body:not([data-terminal=pc]) .fenOb.fenDcClic{top:auto;bottom:0;height:auto;max-height:45%}
 .fenObCarte .ocOvr{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin:3px 0}
 .fenObCarte .ocOvr input:not([type=checkbox]){min-width:0;box-sizing:border-box}
 .fenObCarte .ocOvr.ocIllisible{border-left:3px solid #d9822b;padding-left:4px}
@@ -1007,3 +1012,19 @@ body:not([data-terminal=pc]) .fenObSens .osTours button{min-height:44px;font-siz
 .fenObPages .ocLigne{display:flex;flex-direction:row;justify-content:flex-start;align-items:center;gap:6px;margin:1px 0;font-size:13px;color:var(--menu-texte);text-align:left}
 .fenObPages .ocDoux{font-size:12px;color:var(--menu-doux)}
 .fenObPages .ocAlerte{font-size:12px;color:#d9822b}
+/* ── PC : barres du haut (icônes, Quick Counters, dés) sur fond blanc,
+   chaque bouton cerclé de noir. Les menus déroulants, le panneau, le
+   journal et la carte gardent le thème sombre. */
+body[data-terminal=pc] #chromeHaut > .barreIcones{--texte:#111;--doux:#555;--bord:#000;--accent:#b5801f;
+  background:#fff;color:#111;border-bottom:1px solid #000}
+body[data-terminal=pc] #chromeHaut > .barreIcones .sep{background:#000}
+body[data-terminal=pc] #chromeHaut > .barreIcones button{background:#fff;color:#111;border:1px solid #000}
+body[data-terminal=pc] #chromeHaut > .barreIcones button:hover{background:#f1f1f1;border-color:#000}
+body[data-terminal=pc] #chromeHaut > .barreIcones button:disabled{opacity:.45}
+body[data-terminal=pc] #chromeHaut > .barreIcones .act.actif{background:#fff3d6;color:#8a5a00;border-color:#000;box-shadow:inset 0 0 0 1px #b5801f}
+body[data-terminal=pc] #chromeHaut > .barreIcones .act.enreg.actif{background:#c03a3a;color:#fff}
+body[data-terminal=pc] #chromeHaut > .barreIcones .act.reseau.actif{color:#2e7d3a}
+body[data-terminal=pc] #chromeHaut > .barreIcones .act.admin{color:#c0392b}
+body[data-terminal=pc] #chromeHaut > .barreIcones .act.danger{color:#c0392b}
+body[data-terminal=pc] #chromeHaut > .barreIcones .act.qc.ouvert{background:#dbe7f7}
+body[data-terminal=pc] #chromeHaut > .barreIcones .act img.icBoard{border-color:#000}
