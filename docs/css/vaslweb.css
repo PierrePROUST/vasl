@@ -939,6 +939,15 @@ body:not([data-terminal=pc]) .fenOb{left:0;right:0;top:0;width:100%;height:100%;
 .fenObDc .dcCorps h4{margin:8px 0 4px;font-size:13px}
 .fenObDc .ocLigne{display:flex;flex-direction:row;justify-content:flex-start;align-items:center;gap:6px;margin:2px 0;font-size:13px;color:var(--menu-texte);text-align:left}
 .fenObDc .dcSeul span{color:var(--menu-doux)}
+.fenObDc .dcBat select{width:auto;flex:none}
+.fenObDc .dcSaisie{flex:1;min-width:120px;font:inherit;padding:2px 4px}
+.fenObDc .dcHexes{flex:1}
+.fenObDc .dcSuppr{flex:none;padding:0 7px;line-height:20px}
+.fenObDc .dcInfo{margin:0 0 4px 24px;font-size:12px;color:var(--menu-doux);display:flex;flex-wrap:wrap;align-items:center;gap:4px}
+.fenObDc .dcInfo.ocAlerte{color:#d9822b}
+.fenObDc .dcInfo select{width:auto}
+.fenObDc .dcNiv{width:44px}
+.fenObDc .dcPlus{margin:4px 0 2px 24px;font-size:12px}
 .fenObDc .ocDoux{font-size:12px;color:var(--menu-doux)}
 .fenObDc .ocAlerte{font-size:12px;color:#d9822b}
 .fenObDc .dcRecit{margin:0;padding-left:22px;font-size:12px;color:var(--menu-texte)}
@@ -957,6 +966,14 @@ body:not([data-terminal=pc]) .fenObCarte .ocLigne select{min-height:44px;font-si
 .fenObCarte .ocMini{margin:2px 0 6px;font-size:12px;color:var(--menu-doux)}
 .fenObCarte .ocMini canvas{display:block;max-width:100%;height:auto;border:1px solid var(--menu-bord)}
 .fenObCarte .ocBoards{margin-top:8px}
+.fenObCarte .ocDispo{margin-top:8px;font-size:12px;color:var(--menu-texte)}
+.fenObCarte .ocDispoGrille{display:grid;gap:3px;margin:4px 0;justify-content:start}
+.fenObCarte .ocTuile{min-width:3.2em;min-height:2.2em;padding:2px 6px;font-weight:700;border:1px solid var(--menu-bord);border-radius:3px;background:var(--champ);color:var(--menu-texte);cursor:pointer}
+.fenObCarte .ocTuileVide{font-weight:400;border-style:dashed;color:var(--menu-doux)}
+.fenObCarte .ocTuileChoisie{outline:2px solid #d9822b;outline-offset:1px}
+.fenObCarte .ocDispoOutils{display:flex;gap:4px;margin:4px 0}
+body:not([data-terminal=pc]) .fenObCarte .ocTuile,
+body:not([data-terminal=pc]) .fenObCarte .ocDispoOutils button{min-height:44px;font-size:16px}
 .fenObCarte .ocBoard{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:6px 0;padding:4px 0;border-top:1px solid var(--menu-bord);font-size:12px;color:var(--menu-texte)}
 .fenObCarte .ocBoard.ocIllisible{border-left:3px solid #d9822b;padding-left:6px}
 .fenObCarte .ocDecoupe{display:block;max-width:100%;border:1px solid var(--menu-bord);background:#fff}
